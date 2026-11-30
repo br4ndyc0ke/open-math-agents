@@ -51,3 +51,5 @@ jobs:
         with:
           name: ten-proof-verification
           path: verification/
+
+# Exact-target proof validation.
