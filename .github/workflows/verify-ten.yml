@@ -1,0 +1,53 @@
+name: Verify ten proof improvements
+on:
+  push:
+    branches: [codex-verify-ten-v1]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ELAN_HOME: /mnt/oma/elan
+      OMA_FC: /mnt/oma/fc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare pinned Lean checkout
+        run: |
+          sudo mkdir -p /mnt/oma && sudo chown "$(id -u):$(id -g)" /mnt/oma
+          curl -sSfL --retry 3 https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+          C=$(python3 -c 'import json;print(json.load(open("data/catalog.json"))["meta"]["upstreamCommit"])')
+          git init "$OMA_FC"
+          git -C "$OMA_FC" remote add origin https://github.com/google-deepmind/formal-conjectures
+          git -C "$OMA_FC" fetch --depth 1 origin "$C"
+          git -C "$OMA_FC" checkout FETCH_HEAD
+          cd "$OMA_FC"
+          "$ELAN_HOME/bin/lake" exe cache get
+      - name: Check each exact target and audit axioms
+        run: |
+          mkdir -p verification
+          python3 - <<'PY'
+          import json,subprocess,pathlib,hashlib
+          items=json.load(open('verification-manifest.json'))
+          results=[]
+          for item in items:
+              path=item['path'];number=item['number']
+              out=f'verification/verdict-ten{number:02}.json'
+              code=subprocess.run(['bash','tools/check.sh',path,out]).returncode
+              verdict=json.load(open(out))
+              verdict['sha256']=hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+              verdict['checker']='Official tools/check.sh, pinned Lean, exact target guard and axiom audit on GitHub Linux runner'
+              pathlib.Path(out).write_text(json.dumps(verdict,indent=2))
+              results.append({'number':number,'verdict':verdict['verdict'],'exitCode':code})
+              print(number,verdict['verdict'],verdict['reason'],flush=True)
+          pathlib.Path('verification/summary.json').write_text(json.dumps(results,indent=2))
+          assert all(x['verdict']=='accepted' for x in results),results
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ten-proof-verification
+          path: verification/
